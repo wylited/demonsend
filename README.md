@@ -28,7 +28,7 @@ supervisor to keep it running.
 
 ## Install
 
-From crates.io-style Git install:
+From Git:
 
 ```sh
 cargo install --git https://github.com/wylited/demonsend --locked
@@ -182,9 +182,10 @@ browser download page. A later `share` replaces the current set. While sharing
 is active, open the node's address in a browser from another device:
 
 ```
-https://<this-host>:53317/
+https://<this-host>:<port>/
 ```
 
+The port is the transfer port (`53317` by default; check `demonsend status`).
 Accept the self-signed certificate warning if the browser shows one. The page
 asks for the receive PIN when one is set. The same surface is available at
 `POST /api/localsend/v2/prepare-download` and
@@ -235,6 +236,7 @@ demonsend --socket /run/user/1000/demonsend/demonsend.sock status
 
 | Item | Path |
 | --- | --- |
+| Config file | `demonsend config path`: `~/.config/demonsend/config.toml` on Linux, `~/Library/Application Support/demonsend/config.toml` on macOS |
 | Socket | `$XDG_RUNTIME_DIR/demonsend/demonsend.sock`, else `~/.local/state/demonsend/demonsend.sock` |
 | PID file | Next to the socket (`demonsend.pid`) |
 | Identity and trust state | Platform data directory plus `demonsend`: `~/.local/share/demonsend` on Linux, `~/Library/Application Support/demonsend` on macOS |
