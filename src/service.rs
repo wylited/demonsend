@@ -27,6 +27,9 @@ pub struct Options {
     /// Directory holding the socket, pid and port files.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub state_dir: PathBuf,
+    /// Directory holding the device identity.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub data_dir: PathBuf,
 }
 
 /// Rendered service definition plus where it belongs.
@@ -186,13 +189,14 @@ fn systemd_unit(options: &Options) -> String {
          PrivateTmp=true\n\
          ProtectSystem=strict\n\
          ProtectHome=read-only\n\
-         ReadWritePaths={downloads} {state}\n\
+         ReadWritePaths=-{downloads} -{state} -{data}\n\
          Environment=RUST_LOG=info\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
         downloads = quote(&options.download_dir),
         state = quote(&options.state_dir),
+        data = quote(&options.data_dir),
     )
 }
 
@@ -290,6 +294,7 @@ mod tests {
             config: None,
             download_dir: PathBuf::from("/home/user/Downloads"),
             state_dir: PathBuf::from("/run/user/1000/demonsend"),
+            data_dir: PathBuf::from("/home/user/.local/share/demonsend"),
         }
     }
 
@@ -297,7 +302,8 @@ mod tests {
     fn systemd_unit_has_exec_and_writable_paths() {
         let unit = systemd_unit(&options());
         assert!(unit.contains("ExecStart=/usr/local/bin/demonsend run"));
-        assert!(unit.contains("ReadWritePaths=/home/user/Downloads"));
+        assert!(unit.contains("ReadWritePaths=-/home/user/Downloads"));
+        assert!(unit.contains("-/home/user/.local/share/demonsend"));
         assert!(unit.contains("UMask=0077"));
         assert!(unit.contains("WantedBy=default.target"));
     }
@@ -314,7 +320,7 @@ mod tests {
     fn paths_with_spaces_are_quoted() {
         let mut options = options();
         options.download_dir = PathBuf::from("/home/user/My Downloads");
-        assert!(systemd_unit(&options).contains("ReadWritePaths=\"/home/user/My Downloads\""));
+        assert!(systemd_unit(&options).contains("-\"/home/user/My Downloads\""));
     }
 
     #[test]

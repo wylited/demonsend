@@ -387,6 +387,7 @@ fn service_command(
                         .unwrap_or_else(paths::default_download_dir),
                 ),
                 state_dir: paths.state_dir().to_path_buf(),
+                data_dir: paths::default_data_dir(),
             };
             match service::install(&options, dry_run) {
                 Ok(rendered) => {
@@ -423,6 +424,7 @@ fn service_command(
             config: unit_config,
             download_dir: paths::default_download_dir(),
             state_dir: paths.state_dir().to_path_buf(),
+            data_dir: paths::default_data_dir(),
         }) {
             Ok(rendered) => {
                 println!(
