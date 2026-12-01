@@ -373,11 +373,12 @@ line.
 | `event` | Fields | Meaning |
 | --- | --- | --- |
 | `register` | `addr`, `alias`, `fingerprint`, `verified` | A peer registered with the node. |
-| `progress` | `session`, `file`, `bytes` | Cumulative bytes uploaded for one incoming file. |
+| `progress` | `session`, `file`, `bytes` | Cumulative bytes for an incoming or outgoing file. |
 | `session_ended` | `session`, `reason` | An incoming session ended. |
 | `incoming` | `session`, `sender`, `files`, `bytes`, `accepted`, optional `pending` | An incoming request was queued or auto-accepted. |
 | `send_finished` | `session` | An outgoing transfer completed. |
 | `send_failed` | `session`, `error` | An outgoing transfer failed. |
+| `cancel_received` | `ip`, `session` | A receiver cancelled an outgoing session. |
 
 `session_ended.reason` is one of `finished`, `cancelled`, `failed`, or
 `timeout`.

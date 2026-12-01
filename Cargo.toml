@@ -15,7 +15,7 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4.6", features = ["derive", "env"] }
 directories = "6"
-localsend-core = { git = "https://github.com/wylited/localsend", rev = "f8244434ca9b7a08a4518cba6eebb309a6dd6c96" }
+localsend-core = { git = "https://github.com/wylited/localsend", rev = "7c7afb0c093197db88c5025dc8c87e08e3235481" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

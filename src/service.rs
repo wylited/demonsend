@@ -45,6 +45,19 @@ pub struct Rendered {
 
 /// Render the platform service definition without touching the disk.
 pub fn render(options: &Options) -> io::Result<Rendered> {
+    validate_path(&options.binary)?;
+    validate_path(&options.download_dir)?;
+    validate_path(&options.data_dir)?;
+    validate_path(&options.state_dir)?;
+    if let Some(config) = &options.config {
+        validate_path(config)?;
+    }
+    if !options.binary.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the service binary path must be absolute",
+        ));
+    }
     let home = directories::BaseDirs::new()
         .ok_or_else(|| io::Error::other("cannot determine the home directory"))?;
     #[cfg(target_os = "linux")]
@@ -91,14 +104,19 @@ pub fn install(options: &Options, dry_run: bool) -> io::Result<Rendered> {
     if let Some(parent) = rendered.path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    std::fs::create_dir_all(&options.download_dir)?;
+    std::fs::create_dir_all(&options.data_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&options.data_dir, std::fs::Permissions::from_mode(0o700))?;
+    }
     std::fs::write(&rendered.path, &rendered.contents)?;
     #[cfg(target_os = "linux")]
     {
         run("systemctl", &["--user", "daemon-reload"])?;
-        run(
-            "systemctl",
-            &["--user", "enable", "--now", "demonsend.service"],
-        )?;
+        run("systemctl", &["--user", "enable", "demonsend.service"])?;
+        run("systemctl", &["--user", "restart", "demonsend.service"])?;
     }
     #[cfg(target_os = "macos")]
     {
@@ -189,13 +207,14 @@ fn systemd_unit(options: &Options) -> String {
          PrivateTmp=true\n\
          ProtectSystem=strict\n\
          ProtectHome=read-only\n\
-         ReadWritePaths=-{downloads} -{state} -{data}\n\
+         RuntimeDirectory=demonsend\n\
+         RuntimeDirectoryMode=0700\n\
+         ReadWritePaths={downloads} {data}\n\
          Environment=RUST_LOG=info\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
         downloads = quote(&options.download_dir),
-        state = quote(&options.state_dir),
         data = quote(&options.data_dir),
     )
 }
@@ -243,12 +262,33 @@ fn launchd_plist(options: &Options) -> String {
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn quote(path: &Path) -> String {
-    let value = path.to_string_lossy();
+    // `%` is a systemd specifier even inside quotes; a backslash must be
+    // escaped for systemd's parser. Control characters are rejected earlier.
+    let value = path
+        .to_string_lossy()
+        .replace('%', "%%")
+        .replace('\\', "\\\\");
     if value.contains([' ', '"', '\'']) {
         format!("\"{}\"", value.replace('"', "\\\""))
     } else {
-        value.into_owned()
+        value
     }
+}
+
+fn validate_path(path: &Path) -> io::Result<()> {
+    if path.as_os_str().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "service paths must not be empty",
+        ));
+    }
+    if path.to_string_lossy().chars().any(char::is_control) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("control character in service path: {}", path.display()),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -302,9 +342,10 @@ mod tests {
     fn systemd_unit_has_exec_and_writable_paths() {
         let unit = systemd_unit(&options());
         assert!(unit.contains("ExecStart=/usr/local/bin/demonsend run"));
-        assert!(unit.contains("ReadWritePaths=-/home/user/Downloads"));
-        assert!(unit.contains("-/home/user/.local/share/demonsend"));
+        assert!(unit.contains("ReadWritePaths=/home/user/Downloads"));
+        assert!(unit.contains("/home/user/.local/share/demonsend"));
         assert!(unit.contains("UMask=0077"));
+        assert!(unit.contains("RuntimeDirectory=demonsend"));
         assert!(unit.contains("WantedBy=default.target"));
     }
 
@@ -320,7 +361,21 @@ mod tests {
     fn paths_with_spaces_are_quoted() {
         let mut options = options();
         options.download_dir = PathBuf::from("/home/user/My Downloads");
-        assert!(systemd_unit(&options).contains("-\"/home/user/My Downloads\""));
+        assert!(systemd_unit(&options).contains("\"/home/user/My Downloads\""));
+    }
+
+    #[test]
+    fn control_characters_are_rejected() {
+        let mut options = options();
+        options.download_dir = PathBuf::from("/home/user/Downloads\nExecStartPre=/tmp/evil");
+        assert!(render(&options).is_err());
+    }
+
+    #[test]
+    fn percent_is_escaped_for_systemd() {
+        let mut options = options();
+        options.download_dir = PathBuf::from("/home/user/100%");
+        assert!(systemd_unit(&options).contains("100%%"));
     }
 
     #[test]

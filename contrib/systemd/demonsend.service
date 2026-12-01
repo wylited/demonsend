@@ -11,6 +11,10 @@ Environment="DEMONSEND_SOCKET=%t/demonsend/demonsend.sock"
 Environment="RUST_LOG=info"
 RuntimeDirectory=demonsend
 RuntimeDirectoryMode=0700
+StateDirectory=demonsend
+StateDirectoryMode=0700
+DataDirectory=demonsend
+DataDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
@@ -22,7 +26,7 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictNamespaces=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=-%h/Downloads -%h/.local/share/demonsend -%h/.local/state/demonsend -%t/demonsend
+ReadWritePaths=-%h/Downloads
 
 [Install]
 WantedBy=default.target

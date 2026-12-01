@@ -41,7 +41,7 @@ struct Cli {
     #[arg(long, global = true, env = "DEMONSEND_SOCKET", value_name = "PATH")]
     socket: Option<PathBuf>,
 
-    /// Configuration file (default: ~/.config/demonsend/config.toml)
+    /// Configuration file (default: platform config dir; see `config path`)
     #[arg(long, global = true, env = "DEMONSEND_CONFIG", value_name = "PATH")]
     config: Option<PathBuf>,
 
@@ -121,7 +121,7 @@ enum Commands {
     },
 }
 
-#[derive(Debug, Subcommand)]
+#[derive(Debug, Clone, Subcommand)]
 enum ConfigCommands {
     /// Print the configuration path
     Path,
@@ -180,6 +180,25 @@ struct RunArgs {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Commands::Config { command } = &cli.command {
+        let path = cli.config.clone().unwrap_or_else(config::default_path);
+        return config_command(command.clone(), &path);
+    }
+    if matches!(
+        &cli.command,
+        Commands::Service {
+            command: ServiceCommands::Uninstall
+        }
+    ) {
+        let paths = Paths::resolve(cli.socket.as_deref());
+        return service_command(
+            ServiceCommands::Uninstall,
+            &config::default_path(),
+            cli.config.clone(),
+            &config::FileConfig::default(),
+            &paths,
+        );
+    }
     let (config_path, file_config) = match config::load(cli.config.as_deref()) {
         Ok(value) => value,
         Err(error) => {
@@ -254,7 +273,7 @@ async fn main() -> ExitCode {
                 Err(error) => client_failure(error),
             }
         }
-        Commands::Config { command } => config_command(command, &config_path),
+        Commands::Config { .. } => unreachable!("handled before configuration loading"),
         Commands::Service { command } => service_command(
             command,
             &config_path,
@@ -328,16 +347,12 @@ fn config_command(command: ConfigCommands, path: &std::path::Path) -> ExitCode {
     match command {
         ConfigCommands::Path => println!("{}", path.display()),
         ConfigCommands::Show => {
-            let config = if path.exists() {
-                match config::load(Some(path)) {
-                    Ok((_, config)) => config,
-                    Err(error) => {
-                        eprintln!("demonsend: {error}");
-                        return ExitCode::from(2);
-                    }
+            let config = match config::load(Some(path)) {
+                Ok((_, config)) => config,
+                Err(error) => {
+                    eprintln!("demonsend: {error}");
+                    return ExitCode::from(2);
                 }
-            } else {
-                config::FileConfig::default()
             };
             match toml::to_string_pretty(&config) {
                 Ok(encoded) => print!("{encoded}"),
@@ -359,6 +374,20 @@ fn config_command(command: ConfigCommands, path: &std::path::Path) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn absolute(path: PathBuf) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .map_err(|error| format!("cannot resolve relative path: {error}"))
+    }
+}
+
+fn canonical_or_self(path: PathBuf) -> Result<PathBuf, String> {
+    Ok(path.canonicalize().unwrap_or(path))
+}
+
 fn service_command(
     command: ServiceCommands,
     config_path: &std::path::Path,
@@ -377,17 +406,50 @@ fn service_command(
                     return ExitCode::FAILURE;
                 }
             };
+            let binary = match absolute(binary) {
+                Ok(path) => path.canonicalize().unwrap_or(path),
+                Err(error) => {
+                    eprintln!("demonsend: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let unit_config = match unit_config.map(absolute).transpose() {
+                Ok(path) => path,
+                Err(error) => {
+                    eprintln!("demonsend: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let download_dir = paths::expand_tilde(
+                file_config
+                    .dir
+                    .clone()
+                    .unwrap_or_else(paths::default_download_dir),
+            );
             let options = service::Options {
                 binary,
                 config: unit_config.clone(),
-                download_dir: paths::expand_tilde(
-                    file_config
-                        .dir
-                        .clone()
-                        .unwrap_or_else(paths::default_download_dir),
-                ),
-                state_dir: paths.state_dir().to_path_buf(),
-                data_dir: paths::default_data_dir(),
+                download_dir: match absolute(download_dir).and_then(canonical_or_self) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("demonsend: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+                state_dir: match absolute(paths.state_dir().to_path_buf()) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("demonsend: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+                data_dir: match absolute(paths::default_data_dir()) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        eprintln!("demonsend: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                },
             };
             match service::install(&options, dry_run) {
                 Ok(rendered) => {

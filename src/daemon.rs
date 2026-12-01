@@ -14,8 +14,8 @@ use std::{
 };
 
 use localsend_core::{
-    Accept, FileMetadata, IncomingPolicy, IncomingRequest, Node, NodeConfig, Peer, Pin,
-    RunningNode, ServerEvent, SessionEndReason, Target, TransferEvent, TransferHandle, Trust,
+    Accept, DEFAULT_PORT, FileMetadata, IncomingPolicy, IncomingRequest, Node, NodeConfig, Peer,
+    Pin, RunningNode, ServerEvent, SessionEndReason, Target, TransferEvent, TransferHandle, Trust,
     node::collect_files,
 };
 use serde_json::{Value, json};
@@ -435,7 +435,18 @@ impl Daemon {
                             );
                             break;
                         }
-                        Ok(TransferEvent::Progress { .. }) => {}
+                        Ok(TransferEvent::Progress {
+                            session_id,
+                            file_id,
+                            bytes,
+                        }) => {
+                            let _ = bus.send(json!({
+                                "event": "progress",
+                                "session": session_id,
+                                "file": file_id,
+                                "bytes": bytes,
+                            }));
+                        }
                         Err(broadcast::error::RecvError::Lagged(_)) => {}
                         Err(broadcast::error::RecvError::Closed) => break,
                     },
@@ -661,7 +672,12 @@ async fn resolve_target(node: &RunningNode, needle: &str) -> Result<(Target, Tru
     if let Ok(addr) = needle.parse::<SocketAddr>() {
         return Ok((Target::Addr(addr), Trust::Tofu));
     }
-    match tokio::net::lookup_host(needle).await {
+    if let Ok(mut addresses) = tokio::net::lookup_host(needle).await
+        && let Some(addr) = addresses.next()
+    {
+        return Ok((Target::Addr(addr), Trust::Tofu));
+    }
+    match tokio::net::lookup_host((needle, DEFAULT_PORT)).await {
         Ok(mut addresses) => addresses
             .next()
             .map(|addr| (Target::Addr(addr), Trust::Tofu))
@@ -692,6 +708,11 @@ fn event_json(event: &ServerEvent) -> Value {
             "session": session_id,
             "file": file_id,
             "bytes": bytes,
+        }),
+        ServerEvent::CancelReceived { ip, session_id } => json!({
+            "event": "cancel_received",
+            "ip": ip.to_string(),
+            "session": session_id,
         }),
         ServerEvent::SessionEnded { session_id, reason } => json!({
             "event": "session_ended",

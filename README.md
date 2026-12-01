@@ -277,12 +277,14 @@ demonsend service status             # installed? where?
 demonsend service uninstall          # stop and remove it
 ```
 
-On Linux this writes `~/.config/systemd/user/demonsend.service` and runs
-`systemctl --user enable --now`. On macOS it writes
-`~/Library/LaunchAgents/com.wylited.demonsend.plist` and bootstraps it.
+On Linux this writes `~/.config/systemd/user/demonsend.service`, runs
+`systemctl --user enable`, then restarts it so upgrades pick up the new binary.
+On macOS it writes `~/Library/LaunchAgents/com.wylited.demonsend.plist` and
+bootstraps it.
 
-`service install` records the resolved configuration path in the unit with
-`--config`. An explicitly named configuration file must exist, so run
+`service install` creates the receive and identity directories, then records the
+configuration path only when `--config` was given or the default file exists.
+An explicitly named configuration file must exist, so run
 `demonsend config init` before installing the service. Use the global
 `--config PATH` option to record a different file, and `--binary PATH` to run
 a binary other than the current executable.
@@ -349,9 +351,14 @@ launchctl bootout gui/$(id -u)/com.wylited.demonsend
 The checked-in plist uses `/Users/you/...` placeholders; edit the binary and
 log paths, or let `demonsend service install` generate the real one.
 
-`KeepAlive` is enabled, so launchd restarts the daemon after any exit,
-including a clean `demonsend stop`. Use `launchctl bootout` or
-`demonsend service uninstall` to stop the agent itself.
+Use a socket directory that is private to your user. The daemon refuses a
+socket whose parent is writable by other users; the generated service uses
+`%t/demonsend` (mode `0700`).
+
+The generated plist restarts the daemon only after a failure, so a clean
+`demonsend stop` stays stopped; the checked-in plist restarts after any exit.
+Use `launchctl bootout` or `demonsend service uninstall` to stop the agent
+itself.
 
 ## CLI reference
 
@@ -407,9 +414,8 @@ compare `status --socket ...` with the service's `DEMONSEND_SOCKET`.
 **`config file not found` or the service restart loop.** An explicit
 `--config` or `DEMONSEND_CONFIG` path must exist. Run `demonsend config init`
 first (or point the unit at an existing file), then restart the service. The
-default config path is optional, but the units installed by
-`demonsend service install` and the checked-in systemd unit name the file
-explicitly.
+default config path is optional, and the installed units only reference a
+configuration file when one exists.
 
 **`another daemon is already listening on ...`.** A live daemon owns the
 socket. Use it, stop it, or choose another `--socket`.

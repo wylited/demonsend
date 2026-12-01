@@ -170,7 +170,7 @@ pub type Listener = Bound;
 /// Bind the control listener, refusing to take over a live daemon's socket.
 #[cfg(unix)]
 pub async fn bind(paths: &Paths) -> io::Result<Listener> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 
     crate::paths::ensure_private_dir(paths.state_dir()).await?;
     let path = &paths.socket;
@@ -196,7 +196,16 @@ pub async fn bind(paths: &Paths) -> io::Result<Listener> {
         }
         Err(error) => match error.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
-                let _ = tokio::fs::remove_file(path).await;
+                if let Ok(metadata) = tokio::fs::symlink_metadata(path).await {
+                    if metadata.file_type().is_socket() {
+                        let _ = tokio::fs::remove_file(path).await;
+                    } else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            format!("{} exists and is not a socket", path.display()),
+                        ));
+                    }
+                }
             }
             _ => {
                 if tokio::fs::symlink_metadata(path).await.is_ok() {

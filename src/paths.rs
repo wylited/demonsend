@@ -127,14 +127,29 @@ fn non_empty(value: Option<&OsStr>) -> Option<&Path> {
 /// changes `/tmp`'s mode.
 pub async fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    let existed = tokio::fs::metadata(dir).await.is_ok();
+    let existed = tokio::fs::symlink_metadata(dir).await.is_ok();
     tokio::fs::create_dir_all(dir).await?;
+    let metadata = tokio::fs::symlink_metadata(dir).await?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not a real directory", dir.display()),
+        ));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let is_default_dir = dir.file_name() == Some(OsStr::new("demonsend"));
         if !existed || is_default_dir {
             tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).await?;
+        } else if metadata.permissions().mode() & 0o022 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is writable by other users; choose a private socket directory",
+                    dir.display()
+                ),
+            ));
         }
     }
     Ok(())
@@ -144,8 +159,16 @@ pub async fn ensure_private_dir(dir: &Path) -> io::Result<()> {
 pub async fn write_private_file(path: &Path, contents: &str) -> io::Result<()> {
     use tokio::io::AsyncWriteExt;
 
+    // Never follow a planted symlink: remove whatever is there and create a
+    // fresh file with `create_new` (which also fails if an attacker recreates
+    // the path in between).
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(_) => tokio::fs::remove_file(path).await?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
     let mut options = tokio::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         options.mode(0o600);
