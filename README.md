@@ -291,11 +291,11 @@ a binary other than the current executable.
 
 The unit in `contrib/systemd/demonsend.service` runs
 `%h/.cargo/bin/demonsend run`, points `DEMONSEND_SOCKET` at
-`%t/demonsend/demonsend.sock` and `DEMONSEND_CONFIG` at
-`%E/demonsend/config.toml`, and hardens the service with `NoNewPrivileges`,
-`PrivateTmp`, `ProtectSystem=strict`, a strict `UMask`, and write access only
-to `~/Downloads`, the identity directory, the state directory, and the runtime
-directory.
+`%t/demonsend/demonsend.sock`, and hardens the service with
+`NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`, a strict `UMask`, and
+write access only to `~/Downloads`, the identity directory, the state
+directory, and the runtime directory. The config file is optional and read
+from the default location (`~/.config/demonsend/config.toml`).
 
 ```sh
 demonsend config init
@@ -307,9 +307,8 @@ systemctl --user status demonsend.service
 journalctl --user -u demonsend.service -f
 ```
 
-The unit names the configuration file explicitly, so the file must exist;
-`demonsend config init` creates it with mode `0600`. If you keep the file
-elsewhere, edit `DEMONSEND_CONFIG` in the unit.
+`demonsend config init` creates the file with mode `0600`. If you keep it
+elsewhere, add `Environment=DEMONSEND_CONFIG=/path/to/config.toml` to the unit.
 
 If the binary is not at `~/.cargo/bin/demonsend`, edit `ExecStart`. To let the
 service start at boot without an active login session:
