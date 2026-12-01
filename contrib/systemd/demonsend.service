@@ -1,0 +1,29 @@
+[Unit]
+Description=demonsend LocalSend node
+Documentation=https://github.com/wylited/demonsend
+
+[Service]
+Type=simple
+ExecStart=%h/.cargo/bin/demonsend run
+Restart=on-failure
+RestartSec=2
+Environment="DEMONSEND_SOCKET=%t/demonsend/demonsend.sock"
+Environment="DEMONSEND_CONFIG=%E/demonsend/config.toml"
+Environment="RUST_LOG=info"
+RuntimeDirectory=demonsend
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=-%h/Downloads -%h/.local/share/demonsend -%h/.local/state/demonsend -%t/demonsend
+
+[Install]
+WantedBy=default.target

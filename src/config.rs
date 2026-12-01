@@ -1,187 +1,175 @@
-use anyhow::{Context, Result};
-use directories::{ProjectDirs, UserDirs};
-use inquire::{Confirm, Select, Text};
-use localsend::models::device::DeviceType;
+//! Optional TOML configuration for the daemon and CLI.
+//!
+//! Precedence: command-line flag > `DEMONSEND_*` environment variable (clap
+//! `env`) > this file > built-in default. The file lives at
+//! the platform config directory (`~/.config/demonsend/config.toml` on Linux,
+//! `~/Library/Application Support/demonsend/config.toml` on macOS) unless
+//! `--config` is given.
+
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::PathBuf;
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Config {
-    pub download_dir: String,
-    pub alias: String,
-    pub device_model: Option<String>,
-    pub device_type: Option<DeviceType>,
-    pub port: u16,
-    pub protocol: String,
-    pub download: bool,
-    pub announce: bool,
+/// Values accepted in `config.toml`. Every field is optional.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileConfig {
+    /// Device name shown to peers.
+    pub alias: Option<String>,
+    /// TCP port; `0` asks the OS for an ephemeral port.
+    pub port: Option<u16>,
+    /// Directory for received files.
+    pub dir: Option<PathBuf>,
+    /// Receive PIN.
+    pub pin: Option<String>,
+    /// Accept incoming transfers without waiting for `accept`.
+    pub auto_accept: Option<bool>,
+    /// Enable multicast and HTTP peer discovery (default `true`).
+    pub discovery: Option<bool>,
+    /// Override the control socket path.
+    pub socket: Option<PathBuf>,
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        if let Some(user_dirs) = UserDirs::new() {
-            return Config {
-                download_dir: user_dirs
-                    .download_dir()
-                    .expect("there was no download directory")
-                    .to_str()
-                    .unwrap()
-                    .to_string(),
-                alias: "demonsend".to_string(),
-                device_model: None,
-                device_type: Some(DeviceType::Headless),
-                port: 53317,
-                protocol: "http".to_string(),
-                download: true,
-                announce: true,
-            };
+/// Configuration loading failures.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The file exists but cannot be read.
+    #[error("cannot read {path}: {source}")]
+    Io {
+        /// Path that failed.
+        path: PathBuf,
+        /// Underlying error.
+        source: io::Error,
+    },
+    /// The file is not valid TOML for this schema.
+    #[error("invalid config {path}: {source}")]
+    Parse {
+        /// Path that failed.
+        path: PathBuf,
+        /// Underlying error.
+        source: toml::de::Error,
+    },
+    /// `--config` named a file that does not exist.
+    #[error("config file not found: {0}")]
+    NotFound(PathBuf),
+}
+
+/// Default configuration path.
+pub fn default_path() -> PathBuf {
+    directories::BaseDirs::new()
+        .map(|dirs| dirs.config_dir().join("demonsend").join("config.toml"))
+        .unwrap_or_else(|| PathBuf::from("demonsend.toml"))
+}
+
+/// Load a configuration file.
+///
+/// An explicit path must exist; the default path may be absent.
+pub fn load(explicit: Option<&Path>) -> Result<(PathBuf, FileConfig), Error> {
+    let path = explicit.map_or_else(default_path, Path::to_path_buf);
+    if !path.exists() {
+        if explicit.is_some() {
+            return Err(Error::NotFound(path));
         }
-        return Config {
-            download_dir: "".to_string(),
-            alias: "demonsend".to_string(),
-            device_model: None,
-            device_type: Some(DeviceType::Headless),
-            port: 53317,
-            protocol: "http".to_string(),
-            download: true,
-            announce: true,
-        };
+        return Ok((path, FileConfig::default()));
     }
+    let text = std::fs::read_to_string(&path).map_err(|source| Error::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let config = toml::from_str(&text).map_err(|source| Error::Parse {
+        path: path.clone(),
+        source,
+    })?;
+    Ok((path, config))
 }
 
-impl Config {
-    pub fn load() -> Result<Self> {
-        let config_path = get_config_path()?;
-
-        if !config_path.exists() {
-            let config = Config::default();
-            config.save()?;
-            return Ok(config);
-        }
-
-        let contents = fs::read_to_string(&config_path).context("Failed to read config file")?;
-
-        toml::from_str(&contents).context("Failed to parse config file")
+/// Write a commented template when the file does not exist.
+pub fn init(path: &Path, force: bool) -> io::Result<bool> {
+    if path.exists() && !force {
+        return Ok(false);
     }
-
-    pub fn save(&self) -> Result<()> {
-        let config_path = get_config_path()?;
-
-        // Ensure the config directory exists
-        if let Some(parent) = config_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        let contents = toml::to_string(self)?;
-        fs::write(&config_path, contents).context("Failed to write config file")
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
     }
+    std::fs::write(path, template())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(true)
 }
 
-fn get_config_path() -> Result<PathBuf> {
-    let proj_dirs = ProjectDirs::from("tech", "wyli", "demonsend")
-        .context("Failed to determine config directory")?;
-
-    Ok(proj_dirs.config_dir().join("config.toml"))
+/// Create a commented configuration template.
+pub fn template() -> &'static str {
+    TEMPLATE
 }
 
-impl Config {
-    pub fn initialize_interactive() -> Result<Self> {
-        println!("Welcome to demonsend configuration!");
+const TEMPLATE: &str = r##"# demonsend configuration
+# Command-line flags override these values.
 
-        let default_dirs = UserDirs::new()
-            .and_then(|dirs| dirs.download_dir().map(|p| p.to_string_lossy().to_string()))
-            .unwrap_or_default();
+# alias = "workstation"
+# port = 53317
+# dir = "~/Downloads"
+# pin = "123456"
+# auto_accept = false
+# discovery = true
+# socket = "/run/user/1000/demonsend/demonsend.sock"
+"##;
 
-        let download_dir = Text::new("Enter your preferred downloads directory:")
-            .with_default(&default_dirs)
-            .prompt()?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        let alias = Text::new("Enter your alias:")
-            .with_default("demonsend")
-            .prompt()?;
+    #[test]
+    fn parses_all_fields() {
+        let config: FileConfig = toml::from_str(
+            r##"
+alias = "laptop"
+port = 53317
+dir = "~/Downloads"
+pin = "123456"
+auto_accept = true
+discovery = false
+socket = "/tmp/d.sock"
+"##,
+        )
+        .unwrap();
+        assert_eq!(config.alias.as_deref(), Some("laptop"));
+        assert_eq!(config.port, Some(53317));
+        assert_eq!(config.auto_accept, Some(true));
+        assert_eq!(config.discovery, Some(false));
+    }
 
-        let device_model = Text::new("Enter your device model:")
-            .with_default("")
-            .prompt()
-            .ok();
+    #[test]
+    fn rejects_unknown_keys() {
+        assert!(toml::from_str::<FileConfig>("nope = 1").is_err());
+    }
 
-        let device_types = vec![
-            None,
-            Some(DeviceType::Mobile),
-            Some(DeviceType::Desktop),
-            Some(DeviceType::Web),
-            Some(DeviceType::Headless),
-            Some(DeviceType::Server),
-        ];
+    #[test]
+    fn empty_file_is_the_default() {
+        let config: FileConfig = toml::from_str("").unwrap();
+        assert_eq!(config, FileConfig::default());
+    }
 
-        let device_type_strings: Vec<&str> = device_types
-            .iter()
-            .map(|dt| match dt {
-                None => "none",
-                Some(DeviceType::Mobile) => "mobile",
-                Some(DeviceType::Desktop) => "desktop",
-                Some(DeviceType::Web) => "web",
-                Some(DeviceType::Headless) => "headless",
-                Some(DeviceType::Server) => "server",
-                Some(DeviceType::Unknown) => "unknown",
-            })
-            .collect();
+    #[test]
+    fn explicit_missing_is_an_error() {
+        assert!(matches!(
+            load(Some(Path::new("/nonexistent/demonsend.toml"))),
+            Err(Error::NotFound(_))
+        ));
+    }
 
-        let device_type_selection = Select::new("Select your device type:", device_type_strings)
-            .with_starting_cursor(4) // headless as default
-            .prompt()?;
-
-        let device_type = match device_type_selection {
-            "none" => None,
-            "mobile" => Some(DeviceType::Mobile),
-            "desktop" => Some(DeviceType::Desktop),
-            "web" => Some(DeviceType::Web),
-            "headless" => Some(DeviceType::Headless),
-            "server" => Some(DeviceType::Server),
-            _ => Some(DeviceType::Unknown),
-        };
-
-        let protocols = vec!["http"];
-        let protocol = Select::new("Select protocol:", protocols)
-            .with_starting_cursor(0) // https as default
-            .prompt()?;
-
-        let port = loop {
-            if let Ok(input) = Text::new("Enter port number:")
-                .with_default("53317")
-                .prompt()
-            {
-                if let Ok(port) = input.parse::<u16>() {
-                    break port;
-                }
-                println!("Please enter a valid port number");
-            }
-        };
-
-        let download = Confirm::new("Enable downloads?")
-            .with_default(true)
-            .prompt()?;
-
-        let announce = Confirm::new("Enable announcements?")
-            .with_default(true)
-            .prompt()?;
-
-        let config = Config {
-            download_dir,
-            alias,
-            device_model,
-            device_type: device_type,
-            port,
-            protocol: protocol.to_string(),
-            download,
-            announce,
-        };
-
-        config.save()?;
-        println!("Configuration saved successfully!");
-
-        Ok(config)
+    #[test]
+    fn init_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert!(init(&path, false).unwrap());
+        assert!(!init(&path, false).unwrap());
+        let parsed: FileConfig = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(parsed, FileConfig::default());
     }
 }
