@@ -255,9 +255,13 @@ async fn main() -> ExitCode {
             }
         }
         Commands::Config { command } => config_command(command, &config_path),
-        Commands::Service { command } => {
-            service_command(command, &config_path, &file_config, &paths)
-        }
+        Commands::Service { command } => service_command(
+            command,
+            &config_path,
+            cli.config.clone(),
+            &file_config,
+            &paths,
+        ),
     }
 }
 
@@ -358,9 +362,12 @@ fn config_command(command: ConfigCommands, path: &std::path::Path) -> ExitCode {
 fn service_command(
     command: ServiceCommands,
     config_path: &std::path::Path,
+    explicit_config: Option<PathBuf>,
     file_config: &config::FileConfig,
     paths: &Paths,
 ) -> ExitCode {
+    let unit_config =
+        explicit_config.or_else(|| config_path.exists().then(|| config_path.to_path_buf()));
     match command {
         ServiceCommands::Install { binary, dry_run } => {
             let binary = match binary.or_else(|| std::env::current_exe().ok()) {
@@ -372,7 +379,7 @@ fn service_command(
             };
             let options = service::Options {
                 binary,
-                config: Some(config_path.to_path_buf()),
+                config: unit_config.clone(),
                 download_dir: paths::expand_tilde(
                     file_config
                         .dir
@@ -413,7 +420,7 @@ fn service_command(
         },
         ServiceCommands::Status => match service::render(&service::Options {
             binary: std::env::current_exe().unwrap_or_default(),
-            config: Some(config_path.to_path_buf()),
+            config: unit_config,
             download_dir: paths::default_download_dir(),
             state_dir: paths.state_dir().to_path_buf(),
         }) {

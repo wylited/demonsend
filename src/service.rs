@@ -11,6 +11,7 @@ use std::{
 };
 
 /// Label used by the launchd agent.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const LAUNCHD_LABEL: &str = "com.wylited.demonsend";
 
 /// Inputs used to render a unit.
@@ -195,6 +196,7 @@ fn systemd_unit(options: &Options) -> String {
     )
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn launchd_plist(options: &Options) -> String {
     let home = directories::BaseDirs::new()
         .map(|dirs| dirs.home_dir().to_path_buf())
@@ -218,7 +220,9 @@ fn launchd_plist(options: &Options) -> String {
   <array>
 {arguments}  </array>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>5</integer>
   <key>ProcessType</key><string>Background</string>
   <key>EnvironmentVariables</key>
   <dict><key>RUST_LOG</key><string>info</string></dict>
@@ -243,6 +247,7 @@ fn quote(path: &Path) -> String {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn xml(value: &Path) -> String {
     value
         .to_string_lossy()
@@ -315,7 +320,7 @@ mod tests {
     #[test]
     fn launchd_plist_escapes_xml() {
         let plist = launchd_plist(&options());
-        assert!(plist.contains("<key>KeepAlive</key><true/>"));
+        assert!(plist.contains("<key>SuccessfulExit</key><false/>"));
         assert!(plist.contains("com.wylited.demonsend"));
     }
 }

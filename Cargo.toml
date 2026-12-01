@@ -6,7 +6,6 @@ rust-version = "1.88"
 license = "Apache-2.0"
 readme = "README.md"
 description = "A long-running LocalSend daemon with a JSON IPC socket"
-homepage = "https://github.com/wylited/demonsend"
 repository = "https://github.com/wylited/demonsend"
 
 [[bin]]
