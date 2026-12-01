@@ -857,7 +857,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 [[package]]
 name = "localsend-core"
 version = "0.4.0"
-source = "git+https://github.com/wylited/localsend?rev=7c7afb0c093197db88c5025dc8c87e08e3235481#7c7afb0c093197db88c5025dc8c87e08e3235481"
+source = "git+https://github.com/wylited/localsend?rev=dcb50a93d4#dcb50a93d4ff8d00fef0b68403680d3347d68d57"
 dependencies = [
  "axum",
  "bytes",
